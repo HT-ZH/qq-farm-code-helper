@@ -3,7 +3,7 @@ name: CI iOS Package Simple
 on:
   push:
     branches:
-      - ci-ios-simple
+      - ci-ios-final
 
 permissions:
   contents: read
