@@ -1,0 +1,11 @@
+name: CI Smoke Test
+on:
+  push:
+    branches: [ci-ios-build]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: macos-latest
+    steps:
+      - run: uname -a
