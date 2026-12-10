@@ -1,0 +1,90 @@
+name: CI iOS Package Simple
+
+on:
+  push:
+    branches:
+      - ci-ios-simple
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build unsigned iOS IPA
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Resolve version
+        id: version
+        run: |
+          set -euo pipefail
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' ios/FarmHelper/Info.plist)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "iOS version: $version"
+
+      - name: Install XcodeGen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: brew install xcodegen
+
+      - name: Build native tunnel and generate project
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          bash scripts/build-hev.sh
+          xcodegen generate
+
+      - name: Build unsigned archive
+        env:
+          ARCHIVE: ${{ runner.temp }}/FarmHelper.xcarchive
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          bash ios/scripts/build-archive.sh "$ARCHIVE" "$VERSION" "$GITHUB_RUN_NUMBER"
+
+      - name: Package unsigned IPA
+        env:
+          ARCHIVE: ${{ runner.temp }}/FarmHelper.xcarchive
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p outputs/ios/release
+          bash ios/scripts/package-ipa.sh \
+            "$ARCHIVE/Products/Applications/FarmHelper.app" \
+            "outputs/ios/release/FarmHelper-ios-v${VERSION}-unsigned.ipa"
+
+      - name: Package dSYMs
+        env:
+          ARCHIVE: ${{ runner.temp }}/FarmHelper.xcarchive
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -d "$ARCHIVE/dSYMs" ]; then
+            /usr/bin/ditto -c -k --sequesterRsrc --keepParent \
+              "$ARCHIVE/dSYMs" "outputs/ios/release/FarmHelper-ios-v${VERSION}-dSYMs.zip"
+          fi
+
+      - name: Write checksums
+        run: |
+          set -euo pipefail
+          cd outputs/ios/release
+          rm -f SHA256SUMS.txt
+          find . -maxdepth 1 -type f \( -name '*.ipa' -o -name '*.zip' \) -print \
+            | sort | sed 's|^\./||' | xargs shasum -a 256 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-packages
+          path: outputs/ios/release/*
+          if-no-files-found: error
+          retention-days: 30
